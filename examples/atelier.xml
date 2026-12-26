@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel><title>Atelier Dispatch</title><link>https://atelier.example/</link>
+<item><title>Hand-cut motion for the small screen</title><link>https://atelier.example/motion?utm_source=rss</link><pubDate>Sat, 21 Mar 2026 11:40:00 +0100</pubDate><description><![CDATA[<p>Five paper silhouettes, one desk lamp and a 12 fps loop. Notes from the animation workshop.</p>]]></description></item>
+<item><title>Where the ink dries</title><link>/ink</link><pubDate>Fri, 20 Mar 2026 08:00:00 GMT</pubDate><description>Inside a print shop that still mixes every color by hand.</description></item>
+</channel></rss>

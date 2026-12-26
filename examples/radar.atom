@@ -1,0 +1,4 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://radar.example/">
+<title>小满周刊</title>
+<entry><title>离线工作坊里的声音地图</title><link href="sound"/><updated>2026-03-22T09:12:00+08:00</updated><summary>用一支麦克风记录清晨的街巷，再将声音片段贴回纸质地图。</summary></entry>
+<entry><title>Paper in motion</title><link href="https://atelier.example/motion"/><updated>2026-03-20T02:00:00Z</updated></entry></feed>

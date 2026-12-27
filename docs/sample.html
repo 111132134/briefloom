@@ -9,5 +9,32 @@ h2{font:600 clamp(23px,4vw,33px)/1.2 Georgia,serif;margin:.32em 0}
 article{border-bottom:1px solid #b9c9be;padding:24px 0;overflow-wrap:anywhere;break-inside:avoid}
 small{color:#255f52;font:600 13px ui-monospace,monospace}a{color:inherit;text-decoration-color:#e7b65a;text-underline-offset:4px}
 a:hover{color:#227759}p{color:#394f49;margin:.6em 0 0}
-</style><header><h1>Briefloom</h1><small>4 stories</small></header>
-<main><article><small>01 &nbsp; 2026-03-21  /  Atelier Dispatch + 小满周刊  /  motion</small><h2><a href="https://atelier.example/motion" rel="noreferrer">Hand-cut motion for the small screen</a></h2><p>Five paper silhouettes, one desk lamp and a 12 fps loop. Notes from the animation workshop.</p></article><article><small>02 &nbsp; 2026-03-22  /  小满周刊</small><h2><a href="https://radar.example/sound" rel="noreferrer">离线工作坊里的声音地图</a></h2><p>用一支麦克风记录清晨的街巷，再将声音片段贴回纸质地图。</p></article><article><small>03 &nbsp; 2026-03-21  /  Field Notes</small><h2><a href="https://studio.example/42" rel="noreferrer">A pocket guide to light meters</a></h2><p>A light walk through one courtyard, measured at four different times of day.</p></article><article><small>04 &nbsp; 2026-03-20  /  Atelier Dispatch</small><h2><a href="https://atelier.example/ink" rel="noreferrer">Where the ink dries</a></h2><p>Inside a print shop that still mixes every color by hand.</p></article></main></html>
+form{display:flex;gap:8px;margin-top:15px;flex-wrap:wrap}
+form>*{font:14px system-ui;padding:8px;border:1px solid #b9c9be;color:#173e34;background:white;border-radius:3px;max-width:100%;min-width:0}
+input{flex:1 1 210px}button,select{cursor:pointer}
+@media print{form{display:none}}
+</style><header><h1>Briefloom</h1><small aria-live="polite">4 stories</small></header>
+<form role="search">
+<input type="search" placeholder="Search stories / 搜索文章" aria-label="Search stories">
+<select aria-label="Filter by source"><option value="">All sources / 全部来源</option><option value="0">Atelier Dispatch</option><option value="1">小满周刊</option><option value="2">Field Notes</option></select>
+<button type="reset">Clear</button></form>
+<p id="nomatch" hidden>No matching stories.</p>
+<main><article data-feeds="0 1"><small>01 &nbsp; 2026-03-21  /  Atelier Dispatch + 小满周刊  /  motion</small><h2><a href="https://atelier.example/motion" rel="noreferrer">Hand-cut motion for the small screen</a></h2><p>Five paper silhouettes, one desk lamp and a 12 fps loop. Notes from the animation workshop.</p></article><article data-feeds="1"><small>02 &nbsp; 2026-03-22  /  小满周刊</small><h2><a href="https://radar.example/sound" rel="noreferrer">离线工作坊里的声音地图</a></h2><p>用一支麦克风记录清晨的街巷，再将声音片段贴回纸质地图。</p></article><article data-feeds="2"><small>03 &nbsp; 2026-03-21  /  Field Notes</small><h2><a href="https://studio.example/42" rel="noreferrer">A pocket guide to light meters</a></h2><p>A light walk through one courtyard, measured at four different times of day.</p></article><article data-feeds="0"><small>04 &nbsp; 2026-03-20  /  Atelier Dispatch</small><h2><a href="https://atelier.example/ink" rel="noreferrer">Where the ink dries</a></h2><p>Inside a print shop that still mixes every color by hand.</p></article></main><script>
+const form = document.querySelector('form'), [search,source] = form.elements;
+const stories = [...document.querySelectorAll('article')];
+function filter(){
+  const term = search.value.trim().toLowerCase();
+  let total = 0;
+  for(const story of stories){
+    const matches = !source.value || story.dataset.feeds.split(' ').includes(source.value);
+    story.hidden = !matches || !story.textContent.toLowerCase().includes(term);
+    if(!story.hidden) total++;
+  }
+  document.querySelector('header small').textContent = total+' / '+stories.length+' stories';
+  document.getElementById('nomatch').hidden = total > 0 || stories.length === 0;
+}
+form.addEventListener('input', filter);
+form.addEventListener('change', filter);
+form.addEventListener('reset', () => setTimeout(filter));
+form.addEventListener('submit', e => e.preventDefault());
+</script></html>

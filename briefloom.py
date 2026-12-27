@@ -168,34 +168,82 @@ def parse(data, origin=''):
     return items
 
 
-def rank(stories, boosts=(), exclude=(), since='', per_source=None):
-    """Merge exact URL duplicates or substantial equal headlines, newest first."""
+def keys_for(title, url, url_only):
+    if url:
+        yield ('url', url)
+    name = unicodedata.normalize('NFKC', title).casefold()
+    if not url or (not url_only and len(name) >= 12):
+        yield ('title', name)
+
+
+def history(path, url_only):
+    with path.open('rb') as handle:
+        data = handle.read(32 * 1024 * 1024 + 1)
+    if len(data) > 32 * 1024 * 1024:
+        raise ValueError('earlier edition exceeds 32 MiB')
+    rows = json.loads(data.decode('utf-8-sig'))
+    if not isinstance(rows, list):
+        raise ValueError('expected an earlier Briefloom JSON array')
+    seen = set()
+    for i, row in enumerate(rows, 1):
+        if not (isinstance(row, dict) and isinstance(row.get('title'), str)
+                and row['title'].strip() and isinstance(row.get('url'), str)):
+            raise ValueError(f'invalid previous entry {i}: expected title and url')
+        url = clean_url(row['url'])
+        if row['url'] and not url:
+            raise ValueError(f'invalid previous entry {i}: unusable url')
+        seen.update(keys_for(row['title'], url, url_only))
+    return seen
+
+
+def rank(stories, boosts=(), exclude=(), since='', per_source=None, *, seen=None, url_only=False):
+    """Connect stories by URL or headline before ordering, filtering and capping."""
     boosts = list(dict.fromkeys(w.strip().casefold() for w in boosts if w.strip()))
     excluded = [s.casefold() for s in exclude if s]
-    seen = {}
-    unique = []
+    seen = seen or set()
+    members, owner, parent = [], {}, []
+
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    # A late story may link two already seen groups via different keys.
     for item in sorted(stories, key=lambda x: x.date, reverse=True):
         if since and item.date < since:
             continue
         text = (item.title + ' ' + item.summary).casefold()
-        if any(w in text for w in excluded):
+        if any(word in text for word in excluded):
             continue
-        title = unicodedata.normalize('NFKC', item.title).casefold()
-        keys = [('url', item.url)] if item.url else []
-        if len(title) >= 12 or not keys:
-            keys.append(('title', title))
-        existing = next((seen[key] for key in keys if key in seen), None)
-        if existing:
-            existing.sources = list(dict.fromkeys(existing.sources + item.sources))
-        else:
-            existing = Story(item.title, item.url, item.summary, item.date, item.sources[:],
-                             [w for w in boosts if w in text])
-            unique.append(existing)
+        keys = list(keys_for(item.title, item.url, url_only))
+        i = len(parent)
+        parent.append(i)
+        members.append((item, text, keys))
         for key in keys:
-            seen.setdefault(key, existing)
+            known = owner.setdefault(key, i)
+            a, b = find(known), find(i)
+            parent[max(a, b)] = min(a, b)
+
+    groups = {}
+    read = set()
+    for i, (item, text, keys) in enumerate(members):
+        root = find(i)
+        if any(key in seen for key in keys):
+            read.add(root)
+        if root not in groups:
+            groups[root] = Story(item.title, item.url, item.summary, item.date, [], [])
+        group = groups[root]
+        group.url = group.url or item.url
+        group.summary = group.summary or item.summary
+        group.sources.extend(s for s in item.sources if s not in group.sources)
+        group.matches.extend(w for w in boosts if w in text and w not in group.matches)
+
     counts = {}
     result = []
-    for item in sorted(unique, key=lambda x: len(x.matches), reverse=True):
+    for root, item in sorted(groups.items(), key=lambda pair: len(pair[1].matches), reverse=True):
+        if root in read:
+            continue
         source = item.sources[0]
         if per_source and counts.get(source, 0) >= per_source:
             continue
@@ -212,17 +260,49 @@ def md(s):
     return re.sub(r'([\\\[\]`*_#|!~>])', r'\\\1', escape(s, quote=False))
 
 
+def search_tools(sources):
+    options = ''.join(f'<option value="{key}">{escape(source)}</option>' for source, key in sources.items())
+    return '''<form role="search">
+<input type="search" placeholder="Search stories / 搜索文章" aria-label="Search stories">
+<select aria-label="Filter by source"><option value="">All sources / 全部来源</option>''' + options + '''</select>
+<button type="reset">Clear</button></form>
+<p id="nomatch" hidden>No matching stories.</p>'''
+
+
+FILTER = '''<script>
+const form = document.querySelector('form'), [search,source] = form.elements;
+const stories = [...document.querySelectorAll('article')];
+function filter(){
+  const term = search.value.trim().toLowerCase();
+  let total = 0;
+  for(const story of stories){
+    const matches = !source.value || story.dataset.feeds.split(' ').includes(source.value);
+    story.hidden = !matches || !story.textContent.toLowerCase().includes(term);
+    if(!story.hidden) total++;
+  }
+  document.querySelector('header small').textContent = total+' / '+stories.length+' stories';
+  document.getElementById('nomatch').hidden = total > 0 || stories.length === 0;
+}
+form.addEventListener('input', filter);
+form.addEventListener('change', filter);
+form.addEventListener('reset', () => setTimeout(filter));
+form.addEventListener('submit', e => e.preventDefault());
+</script>'''
+
+
 def render(items, fmt):
     if fmt == 'json':
         return json.dumps([asdict(x) for x in items], ensure_ascii=False, indent=2) + '\n'
     lines = []
+    sources = {}
     for number, item in enumerate(items, 1):
         meta = '  /  '.join([item.date[:10] or 'Undated', ' + '.join(item.sources), *item.matches])
         if fmt == 'html':
             title = escape(item.title)
             if item.url:
                 title = f'<a href="{escape(item.url)}" rel="noreferrer">{title}</a>'
-            lines.append(f'<article><small>{number:02d} &nbsp; {escape(meta)}</small>'
+            feeds = ' '.join(str(sources.setdefault(name, len(sources))) for name in item.sources)
+            lines.append(f'<article data-feeds="{feeds}"><small>{number:02d} &nbsp; {escape(meta)}</small>'
                          f'<h2>{title}</h2><p>{escape(summary(item.summary))}</p></article>')
         else:
             title = md(item.title)
@@ -243,8 +323,13 @@ h2{{font:600 clamp(23px,4vw,33px)/1.2 Georgia,serif;margin:.32em 0}}
 article{{border-bottom:1px solid #b9c9be;padding:24px 0;overflow-wrap:anywhere;break-inside:avoid}}
 small{{color:#255f52;font:600 13px ui-monospace,monospace}}a{{color:inherit;text-decoration-color:#e7b65a;text-underline-offset:4px}}
 a:hover{{color:#227759}}p{{color:#394f49;margin:.6em 0 0}}
-</style><header><h1>Briefloom</h1><small>{len(items)} stories</small></header>
-<main>{''.join(lines) or '<p>No matching stories.</p>'}</main></html>
+form{{display:flex;gap:8px;margin-top:15px;flex-wrap:wrap}}
+form>*{{font:14px system-ui;padding:8px;border:1px solid #b9c9be;color:#173e34;background:white;border-radius:3px;max-width:100%;min-width:0}}
+input{{flex:1 1 210px}}button,select{{cursor:pointer}}
+@media print{{form{{display:none}}}}
+</style><header><h1>Briefloom</h1><small aria-live="polite">{len(items)} stories</small></header>
+{search_tools(sources)}
+<main>{''.join(lines) or '<p>No matching stories.</p>'}</main>{FILTER}</html>
 '''
 
 
@@ -270,6 +355,9 @@ def main():
     p.add_argument('--online', action='store_true', help='allow fetching HTTPS feeds (no redirects)')
     p.add_argument('--boost', action='append', default=[], metavar='TERM', help='prioritize a term, repeatable')
     p.add_argument('--exclude', action='append', default=[], metavar='TERM')
+    p.add_argument('--previous', action='append', type=Path, default=[], metavar='DIGEST.json',
+                   help='skip stories in an earlier JSON digest, repeatable')
+    p.add_argument('--url-only', action='store_true', help='do not merge distinct URLs based on a headline')
     p.add_argument('--limit', type=int, default=25)
     p.add_argument('--per-source', type=int)
     p.add_argument('--since', default='', help='ISO 8601 UTC cutoff')
@@ -281,6 +369,12 @@ def main():
         p.error('invalid cutoff')
     if args.limit < 1 or (args.per_source is not None and args.per_source < 1):
         p.error('limits must be positive')
+    seen = set()
+    for index, edition in enumerate(args.previous, 1):
+        try:
+            seen.update(history(edition, args.url_only))
+        except (OSError, ValueError, RecursionError) as exc:
+            p.error(f'previous edition {index}: {exc}')
     all_items = []
     for i, path in enumerate(args.sources, 1):
         try:
@@ -291,7 +385,8 @@ def main():
         except (ValueError, OSError, ET.ParseError, RecursionError) as exc:
             message = type(exc).__name__ if '://' in path else str(exc)
             p.error(f'feed {i}: {message}')
-    result = rank(all_items, args.boost, args.exclude, since, args.per_source)[:args.limit]
+    result = rank(all_items, args.boost, args.exclude, since, args.per_source,
+                  seen=seen, url_only=args.url_only)[:args.limit]
     output = render(result, args.format)
     if args.output:
         try:
